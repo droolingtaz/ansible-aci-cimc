@@ -10,6 +10,11 @@
 #   tests/run_mock.sh IDLE_STATUS=NA --          CIMC that has never run HUU
 #   tests/run_mock.sh VMEDIA=1 --                vMedia mapping blocks preflight
 #   tests/run_mock.sh COMPONENT_FAIL=MLOM --     one component failed despite overall success
+#   tests/run_mock.sh START_VER='4.3(1a)' --     target is older: downgrade refused
+#   tests/run_mock.sh STUCK_VERSION=1 -- -e cimc_api_recover_minutes=1
+#                                                slow CIMC: verify stops at its real deadline
+#   tests/run_mock.sh -- -e apic_cluster_check=false
+#                                                standby mode: waits for each APIC to boot
 # tests/run_all.sh runs every scenario and checks each ends the way it should.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
