@@ -1,0 +1,41 @@
+---
+# The request body carries the share password, so the task runs with no_log
+# and only the CIMC error code/text are surfaced on failure.
+
+- name: HUU | Trigger full-stack update from remote ISO
+  community.general.imc_rest:
+    timeout: 180
+    content: >-
+      <configConfMo dn="sys/huu/firmwareUpdater"><inConfig>
+      <huuFirmwareUpdater dn="sys/huu/firmwareUpdater" adminState="trigger"
+       remoteIp="{{ huu_share_ip | cimc_xml_escape }}"
+       remoteShare="{{ huu_share_path | cimc_xml_escape }}"
+       mapType="{{ huu_share_type }}"
+       username="{{ huu_share_username | cimc_xml_escape }}"
+       password="{{ huu_share_password | cimc_xml_escape }}"
+       stopOnError="{{ huu_stop_on_error }}"
+       timeOut="{{ huu_timeout_minutes }}"
+       verifyUpdate="{{ huu_verify_update }}"
+       updateComponent="{{ huu_update_component }}"/>
+      </inConfig></configConfMo>
+  register: _huu_trigger
+  failed_when: false
+  no_log: true
+
+- name: HUU | Trigger must be accepted
+  ansible.builtin.assert:
+    that: not (_huu_trigger.failed | default(false)) and _huu_trigger.error_code is not defined
+    fail_msg: >-
+      CIMC rejected the HUU request:
+      {{ _huu_trigger.error_code | default('') }} {{ _huu_trigger.error_text | default(_huu_trigger.msg | default('')) }}
+    quiet: true
+
+- name: HUU | Record trigger time
+  ansible.builtin.set_fact:
+    huu_triggered_at: "{{ now(utc=true).isoformat() }}"
+
+- name: HUU | Triggered
+  ansible.builtin.debug:
+    msg: >-
+      HUU started at {{ huu_triggered_at }} from {{ huu_share_type }}://{{ huu_share_ip }}{{ huu_share_path }}.
+      Expect the CIMC API to drop out while the CIMC itself is reflashed.

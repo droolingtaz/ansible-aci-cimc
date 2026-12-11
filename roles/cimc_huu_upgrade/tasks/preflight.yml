@@ -1,0 +1,90 @@
+---
+- name: Preflight | Read rack unit (model, serial, power state)
+  community.general.imc_rest:
+    content: <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
+  register: _rack
+
+- name: Preflight | Read running firmware
+  community.general.imc_rest:
+    content: <configResolveClass classId="firmwareRunning" inHierarchical="false"/>
+  register: _fw
+
+- name: Preflight | Read active faults
+  community.general.imc_rest:
+    content: <configResolveClass classId="faultInst" inHierarchical="false"/>
+  register: _faults
+
+- name: Preflight | Read current HUU status
+  community.general.imc_rest:
+    content: <configResolveClass classId="huuFirmwareUpdateStatus" inHierarchical="false"/>
+  register: _huu_pre
+
+- name: Preflight | Build facts
+  vars:
+    _ru: "{{ (_rack | cimc_objects('computeRackUnit') | first) | default({}) }}"
+    _fwlist: "{{ _fw | cimc_objects('firmwareRunning') }}"
+    _cimc_fw: "{{ (_fwlist | selectattr('dn', 'search', 'mgmt/fw-system$') | first) | default({}) }}"
+    _bios_fw: "{{ (_fwlist | selectattr('dn', 'search', 'bios/fw-boot-loader$') | first) | default({}) }}"
+    _huu: "{{ (_huu_pre | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
+  ansible.builtin.set_fact:
+    cimc_pre:
+      model: "{{ _ru.model | default('unknown') }}"
+      serial: "{{ _ru.serial | default('unknown') }}"
+      name: "{{ _ru.name | default('') }}"
+      oper_power: "{{ _ru.operPower | default('unknown') }}"
+      cimc_version: "{{ _cimc_fw.version | default('unknown') }}"
+      bios_version: "{{ _bios_fw.version | default('unknown') }}"
+      critical_faults: >-
+        {{ _faults | cimc_objects('faultInst') | selectattr('severity', 'equalto', 'critical')
+           | map(attribute='descr') | list }}
+      major_faults: >-
+        {{ _faults | cimc_objects('faultInst') | selectattr('severity', 'equalto', 'major')
+           | map(attribute='descr') | list }}
+      huu_status: "{{ _huu.overallStatus | default('') }}"
+    huu_pre_fingerprint: "{{ _huu | cimc_huu_fingerprint }}"
+
+- name: Preflight | Decide whether an upgrade is needed
+  ansible.builtin.set_fact:
+    cimc_needs_upgrade: >-
+      {{ cimc_force_upgrade | bool or
+         (cimc_pre.cimc_version | cimc_norm_version) != (cimc_target_version | cimc_norm_version) }}
+
+- name: Preflight | Report
+  ansible.builtin.debug:
+    msg:
+      - "Model {{ cimc_pre.model }}  SN {{ cimc_pre.serial }}  power {{ cimc_pre.oper_power }}"
+      - "CIMC {{ cimc_pre.cimc_version }}  BIOS {{ cimc_pre.bios_version }}  target {{ cimc_target_version }}"
+      - "Upgrade needed: {{ cimc_needs_upgrade }}{{ ' (forced)' if cimc_force_upgrade | bool else '' }}"
+      - "Last HUU status: {{ cimc_pre.huu_status or 'none' }}"
+      - "Critical faults: {{ cimc_pre.critical_faults | length }}  Major faults: {{ cimc_pre.major_faults | length }}"
+
+- name: Preflight | Firmware version must be readable
+  ansible.builtin.assert:
+    that: cimc_pre.cimc_version != 'unknown'
+    fail_msg: "Could not find firmwareRunning dn=.../mgmt/fw-system on {{ cimc_host }}."
+    quiet: true
+
+- name: Preflight | Model guard
+  ansible.builtin.assert:
+    that: >-
+      cimc_allowed_models | length == 0 or
+      (cimc_allowed_models | map('lower') | select('in', cimc_pre.model | lower) | list | length > 0)
+    fail_msg: "Model {{ cimc_pre.model }} is not in cimc_allowed_models {{ cimc_allowed_models }}."
+    quiet: true
+
+- name: Preflight | No critical faults
+  ansible.builtin.assert:
+    that: not cimc_fail_on_critical_faults | bool or cimc_pre.critical_faults | length == 0
+    fail_msg: "Critical CIMC faults present: {{ cimc_pre.critical_faults }}"
+    quiet: true
+
+- name: Preflight | No HUU run already in progress
+  ansible.builtin.assert:
+    that: >-
+      cimc_pre.huu_status == '' or
+      cimc_pre.huu_status is search(huu_success_regex) or
+      cimc_pre.huu_status is search(huu_failure_regex)
+    fail_msg: >-
+      HUU on {{ cimc_host }} reports '{{ cimc_pre.huu_status }}', which looks like
+      a run in progress. Check the CIMC before continuing.
+    quiet: true

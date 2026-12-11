@@ -1,0 +1,18 @@
+---
+# Upgrade CIMC/BIOS/adapter firmware on APIC servers via HUU, one APIC at a time.
+#
+#   ansible-playbook -i inventory.yml upgrade_apic_cimc.yml -e cimc_huu_dry_run=true   # checks only
+#   ansible-playbook -i inventory.yml upgrade_apic_cimc.yml --ask-vault-pass
+#
+# Never run with --check: imc_rest ignores check mode (the role refuses it).
+
+- name: CIMC HUU upgrade of APIC servers
+  hosts: apic_cimc
+  connection: local
+  gather_facts: false
+  serial: 1                 # one APIC at a time
+  max_fail_percentage: 0
+  any_errors_fatal: true    # a failure stops the whole rollout
+  order: inventory          # list APICs in the order you want them done
+  roles:
+    - cimc_huu_upgrade

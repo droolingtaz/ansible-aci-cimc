@@ -1,0 +1,58 @@
+---
+# APIC handles the ACPI power button as a clean OS shutdown, so a CIMC
+# soft-shut-down is the graceful path. Hard power-off is opt-in only.
+
+- name: Power off | Request graceful (ACPI) shutdown
+  community.general.imc_rest:
+    content: |
+      <configConfMo dn="sys/rack-unit-1"><inConfig>
+        <computeRackUnit dn="sys/rack-unit-1" adminPower="soft-shut-down"/>
+      </inConfig></configConfMo>
+  when: cimc_pre.oper_power != 'off'
+
+- name: Power off | Wait for host to be off
+  community.general.imc_rest:
+    content: <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
+  register: _pwr
+  failed_when: false
+  changed_when: false
+  until: ((_pwr | cimc_objects('computeRackUnit') | first) | default({})).operPower | default('') == 'off'
+  retries: "{{ ((cimc_shutdown_timeout | int) / (cimc_power_poll_interval | int)) | int }}"
+  delay: "{{ cimc_power_poll_interval }}"
+  when: cimc_pre.oper_power != 'off'
+
+- name: Power off | Hard power off (opt-in)
+  when:
+    - cimc_pre.oper_power != 'off'
+    - ((_pwr | cimc_objects('computeRackUnit') | first) | default({})).operPower | default('') != 'off'
+    - cimc_allow_hard_power_off | bool
+  block:
+    - name: Power off | Send hard power down
+      community.general.imc_rest:
+        content: |
+          <configConfMo dn="sys/rack-unit-1"><inConfig>
+            <computeRackUnit dn="sys/rack-unit-1" adminPower="down"/>
+          </inConfig></configConfMo>
+
+    - name: Power off | Wait for host to be off after hard power down
+      community.general.imc_rest:
+        content: <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
+      register: _pwr
+      failed_when: false
+      changed_when: false
+      until: ((_pwr | cimc_objects('computeRackUnit') | first) | default({})).operPower | default('') == 'off'
+      retries: 12
+      delay: "{{ cimc_power_poll_interval }}"
+
+- name: Power off | Confirm host is off
+  community.general.imc_rest:
+    content: <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
+  register: _pwr_final
+
+- name: Power off | Assert
+  ansible.builtin.assert:
+    that: ((_pwr_final | cimc_objects('computeRackUnit') | first) | default({})).operPower | default('') == 'off'
+    fail_msg: >-
+      Host did not power off within {{ cimc_shutdown_timeout }}s.
+      Shut the APIC down manually or set cimc_allow_hard_power_off=true.
+    quiet: true

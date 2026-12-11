@@ -1,0 +1,27 @@
+all:
+  children:
+    apic_cimc:
+      hosts:
+        apic3-cimc: {ansible_host: "127.0.0.1:18003", apic_mgmt_ip: 127.0.0.3}
+        apic2-cimc: {ansible_host: "127.0.0.1:18002", apic_mgmt_ip: 127.0.0.2}
+        apic1-cimc: {ansible_host: "127.0.0.1:18001", apic_mgmt_ip: 127.0.0.1}
+      vars:
+        cimc_protocol: http
+        cimc_password: 'pw'
+        cimc_target_version: "4.2(3e)"
+        cimc_allowed_models: ["APIC-SERVER-M3"]
+        huu_share_ip: 10.0.30.5
+        huu_share_path: /isos/ucs-c220m5-huu-4.2.3e.iso
+        huu_share_username: huu
+        huu_share_password: 'p&ss"word'
+        aci_password: pw
+        aci_port: 19000
+        aci_use_ssl: false
+        aci_apic_mgmt_ips: [127.0.0.1, 127.0.0.2, 127.0.0.3]
+        huu_timeout_minutes: 30
+        huu_max_wait_minutes: 30
+        huu_poll_interval: 1
+        cimc_power_poll_interval: 1
+        cimc_verify_poll_interval: 1
+        apic_rejoin_poll_interval: 1
+        cimc_shutdown_timeout: 10

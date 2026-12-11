@@ -1,0 +1,33 @@
+---
+# After the upgrade: wait until the upgraded APIC is back and every member is
+# fully-fit again. Peers are polled in turn so one flaky peer can't block us.
+
+- name: APIC rejoin | Wait for cluster to be fully fit
+  cisco.aci.aci_rest:
+    host: "{{ apic_peer_ips[_attempt_idx | int % (apic_peer_ips | length)] }}"
+    path: /api/node/class/infraWiNode.json
+  vars:
+    _attempt_idx: "{{ (_apic_wait.attempts | default(0)) }}"
+  register: _apic_wait
+  failed_when: false
+  changed_when: false
+  until: (_apic_wait | apic_cluster_summary(aci_cluster_size)).ok
+  retries: "{{ ((apic_rejoin_timeout_minutes | int) * 60 / (apic_rejoin_poll_interval | int)) | int }}"
+  delay: "{{ apic_rejoin_poll_interval }}"
+
+- name: APIC rejoin | Summarise
+  ansible.builtin.set_fact:
+    apic_cluster_post: "{{ _apic_wait | apic_cluster_summary(aci_cluster_size) }}"
+
+- name: APIC rejoin | Cluster must be fully fit again
+  ansible.builtin.assert:
+    that: apic_cluster_post.ok
+    fail_msg: >-
+      APIC cluster did not return to fully-fit within {{ apic_rejoin_timeout_minutes }} min:
+      members={{ apic_cluster_post.member_ids }} unhealthy={{ apic_cluster_post.unhealthy }}.
+      Firmware is upgraded, but the remaining APICs will NOT be upgraded.
+    quiet: true
+
+- name: APIC rejoin | Report
+  ansible.builtin.debug:
+    msg: "APIC cluster fully fit again: members {{ apic_cluster_post.member_ids }}"

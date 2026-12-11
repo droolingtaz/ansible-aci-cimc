@@ -1,0 +1,114 @@
+---
+# cimc_huu_upgrade - full-stack UCS C-series (APIC) firmware upgrade via HUU.
+#
+# Flow per host (run the play with serial: 1):
+#   validate -> preflight (CIMC) -> APIC cluster fully-fit gate
+#   -> graceful power off -> trigger HUU -> monitor (survives CIMC reboot)
+#   -> verify running CIMC version -> power on -> wait for APIC to rejoin
+
+- name: Refuse to run in check mode
+  ansible.builtin.assert:
+    that: not ansible_check_mode
+    fail_msg: >-
+      community.general.imc_rest does not honour --check: it would really send
+      the power-off and HUU requests. Use -e cimc_huu_dry_run=true instead.
+    quiet: true
+
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - cimc_password | length > 0
+      - cimc_target_version | length > 0
+      - huu_share_type in ['www', 'nfs', 'cifs']
+      - huu_share_ip | length > 0
+      - huu_share_path | length > 0
+      - huu_timeout_minutes | int >= 30 and huu_timeout_minutes | int <= 240
+      - (huu_max_wait_minutes | int) >= (huu_timeout_minutes | int)
+      - not apic_cluster_check or (aci_password | length > 0)
+      - not apic_cluster_check or (apic_mgmt_ip in aci_apic_mgmt_ips)
+      - not apic_cluster_check or (aci_apic_mgmt_ips | length >= 2)
+    fail_msg: >-
+      Missing/invalid variables. Check cimc_password, cimc_target_version,
+      huu_share_*, huu_timeout_minutes (30-240, <= huu_max_wait_minutes) and,
+      when apic_cluster_check is on, aci_password / aci_apic_mgmt_ips /
+      apic_mgmt_ip (this APIC must be in the list, and you need >= 2 APICs).
+    quiet: true
+
+- name: CIMC HUU upgrade
+  delegate_to: localhost
+  module_defaults:
+    community.general.imc_rest:
+      hostname: "{{ cimc_host }}"
+      username: "{{ cimc_username }}"
+      password: "{{ cimc_password }}"
+      protocol: "{{ cimc_protocol }}"
+      timeout: "{{ cimc_api_timeout }}"
+      validate_certs: "{{ cimc_validate_certs }}"
+    cisco.aci.aci_rest:
+      username: "{{ aci_username }}"
+      password: "{{ aci_password }}"
+      port: "{{ aci_port }}"
+      use_ssl: "{{ aci_use_ssl }}"
+      validate_certs: "{{ aci_validate_certs }}"
+      method: get
+  vars:
+    apic_peer_ips: "{{ aci_apic_mgmt_ips | difference([apic_mgmt_ip]) }}"
+  block:
+    - name: Preflight
+      ansible.builtin.import_tasks: preflight.yml
+
+    - name: APIC cluster must be fully fit before we touch anything
+      ansible.builtin.include_tasks: apic_cluster_check.yml
+      when: apic_cluster_check | bool
+
+    - name: Stop here (dry run or already at target)
+      ansible.builtin.meta: end_host
+      when: cimc_huu_dry_run | bool or not (cimc_needs_upgrade | bool)
+
+    - name: Mark that we have started changing things
+      ansible.builtin.set_fact:
+        cimc_huu_changed_state: true
+
+    - name: Power off host gracefully
+      ansible.builtin.import_tasks: power_off.yml
+
+    - name: Trigger HUU
+      ansible.builtin.import_tasks: huu_trigger.yml
+
+    - name: Monitor HUU
+      ansible.builtin.import_tasks: huu_monitor.yml
+
+    - name: Verify firmware and power on
+      ansible.builtin.import_tasks: verify.yml
+
+    - name: Wait for APIC to rejoin and cluster to be fully fit
+      ansible.builtin.include_tasks: apic_cluster_wait.yml
+      when: apic_cluster_check | bool
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "{{ inventory_hostname }} ({{ cimc_pre.model }}, SN {{ cimc_pre.serial }})"
+          - "CIMC {{ cimc_pre.cimc_version }} -> {{ cimc_post_version }}"
+          - "BIOS {{ cimc_pre.bios_version }} -> {{ cimc_post_bios | default('n/a') }}"
+          - "HUU result: {{ huu_final.overallStatus | default('n/a') }}"
+          - "APIC cluster: {{ 'fully fit' if apic_cluster_check | bool else 'check skipped' }}"
+
+  rescue:
+    - name: Explain where things were left
+      ansible.builtin.debug:
+        msg:
+          - "Upgrade of {{ inventory_hostname }} FAILED in task: {{ ansible_failed_task.name | default('?') }}"
+          - "{{ ansible_failed_result.msg | default('') }}"
+          - >-
+            {{ 'Host/CIMC state may have been changed (powered off or HUU running). '
+               'The role does NOT power the host back on automatically after a failure, '
+               'because HUU may still be flashing components. Open the CIMC KVM, check '
+               'Admin > Firmware Management / HUU status, and recover manually.'
+               if cimc_huu_changed_state | default(false)
+               else 'Nothing was changed on this host.' }}
+          - "Remaining APICs will not be touched (any_errors_fatal)."
+
+    - name: Fail the host
+      ansible.builtin.fail:
+        msg: "CIMC HUU upgrade failed on {{ inventory_hostname }}; see messages above."

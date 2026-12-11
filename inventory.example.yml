@@ -1,0 +1,34 @@
+---
+# One host entry per APIC *CIMC*. ansible_host = CIMC IP.
+# apic_mgmt_ip = that APIC's own OOB mgmt IP (used to exclude it from health
+# queries while it is down).
+all:
+  children:
+    apic_cimc:
+      hosts:
+        apic3-cimc:
+          ansible_host: 10.0.10.13
+          apic_mgmt_ip: 10.0.20.13
+        apic2-cimc:
+          ansible_host: 10.0.10.12
+          apic_mgmt_ip: 10.0.20.12
+        apic1-cimc:
+          ansible_host: 10.0.10.11
+          apic_mgmt_ip: 10.0.20.11
+      vars:
+        cimc_username: admin
+        cimc_password: "{{ vault_cimc_password }}"
+
+        # From the APIC release notes for your APIC version + hardware gen.
+        cimc_target_version: "4.2(3e)"
+        cimc_allowed_models: ["APIC-SERVER-M3", "APIC-SERVER-L3", "UCSC-C220-M5"]
+
+        huu_share_type: www
+        huu_share_ip: 10.0.30.5
+        huu_share_path: /isos/ucs-c220m5-huu-4.2.3e.iso
+        huu_share_username: huu
+        huu_share_password: "{{ vault_huu_share_password }}"
+
+        aci_username: admin
+        aci_password: "{{ vault_aci_password }}"
+        aci_apic_mgmt_ips: [10.0.20.11, 10.0.20.12, 10.0.20.13]

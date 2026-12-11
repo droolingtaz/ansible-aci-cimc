@@ -1,0 +1,107 @@
+# -*- coding: utf-8 -*-
+"""Helper filters for parsing Cisco IMC (XML API via community.general.imc_rest)
+and APIC (cisco.aci.aci_rest) results inside the cimc_huu_upgrade role."""
+
+from __future__ import annotations
+
+import re
+
+# Attributes of huuFirmwareUpdateStatus that change on every poll and must be
+# ignored when deciding whether a *new* HUU run has started.
+_VOLATILE_HUU_ATTRS = {"currentTime", "dn", "rn", "childAction", "status"}
+
+
+def cimc_objects(data, class_id):
+    """Recursively collect the attribute dicts of every object of ``class_id``
+    found in an imc_rest result (Cobra-convention JSON).  Works no matter how
+    deeply the objects are nested (outConfigs / outConfig / children ...).
+    Returns [] for failed / empty results, which keeps ``until:`` loops simple
+    while the CIMC is rebooting."""
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == class_id and isinstance(value, dict):
+                    found.append(dict(value.get("attributes", {})))
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    return found
+
+
+def cimc_norm_version(version):
+    """Normalise firmware version strings so '4.2(3e)', '4.2.3e' and
+    'ucs-c220m5-huu-4.2.3e.iso'-style fragments compare equal: keep only
+    alphanumerics, lower-case."""
+    if version is None:
+        return ""
+    return re.sub(r"[^0-9a-z]", "", str(version).lower())
+
+
+def cimc_huu_fingerprint(status):
+    """Stable fingerprint of a huuFirmwareUpdateStatus attribute dict with the
+    volatile fields removed.  A change in fingerprint after we trigger HUU
+    proves we are looking at the *new* run and not a stale result."""
+    if not status:
+        return ""
+    return "|".join(
+        "%s=%s" % (k, status[k]) for k in sorted(status) if k not in _VOLATILE_HUU_ATTRS
+    )
+
+
+def cimc_xml_escape(value):
+    """Escape a value for safe use inside a double-quoted XML attribute."""
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def apic_cluster_summary(aci_result, expected_size, healthy_state="fully-fit"):
+    """Summarise an aci_rest query of class infraWiNode.
+
+    Every APIC reports its own view of every cluster member, so a 3-node
+    cluster returns 9 entries.  The cluster is healthy only if every entry is
+    ``fully-fit`` and the number of distinct members equals ``expected_size``.
+    """
+    nodes = []
+    imdata = (aci_result or {}).get("imdata") or []
+    for item in imdata:
+        if isinstance(item, dict) and "infraWiNode" in item:
+            nodes.append(item["infraWiNode"].get("attributes", {}))
+
+    ids = sorted({str(n.get("id")) for n in nodes if n.get("id") is not None})
+    unhealthy = sorted(
+        {
+            "%s(%s)=%s" % (n.get("nodeName", "?"), n.get("id", "?"), n.get("health", "?"))
+            for n in nodes
+            if n.get("health") != healthy_state
+        }
+    )
+    ok = bool(nodes) and not unhealthy and len(ids) == int(expected_size)
+    return {
+        "ok": ok,
+        "entries": len(nodes),
+        "member_ids": ids,
+        "unhealthy": unhealthy,
+        "expected_size": int(expected_size),
+    }
+
+
+class FilterModule(object):
+    def filters(self):
+        return {
+            "cimc_objects": cimc_objects,
+            "cimc_norm_version": cimc_norm_version,
+            "cimc_huu_fingerprint": cimc_huu_fingerprint,
+            "cimc_xml_escape": cimc_xml_escape,
+            "apic_cluster_summary": apic_cluster_summary,
+        }

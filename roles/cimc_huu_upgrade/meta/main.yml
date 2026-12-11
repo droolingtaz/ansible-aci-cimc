@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: cimc_huu_upgrade
+  author: blake
+  description: >-
+    Full-stack Cisco UCS C-series firmware upgrade (CIMC, BIOS, adapters,
+    storage) via the CIMC XML API Host Upgrade Utility, with APIC cluster
+    health gates for upgrading APIC servers one at a time.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: GenericLinux
+      versions: [all]
+dependencies: []

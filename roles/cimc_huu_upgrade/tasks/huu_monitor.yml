@@ -1,0 +1,61 @@
+---
+# Polling copes with:
+#  * the CIMC API disappearing while the CIMC reflashes and reboots
+#    (failed_when: false; a failed poll yields no status objects)
+#  * a stale result from an earlier HUU run (we wait until the status object
+#    differs from the snapshot taken before the trigger)
+
+- name: HUU | Poll status until the new run reaches a terminal state
+  community.general.imc_rest:
+    content: <configResolveClass classId="huuFirmwareUpdateStatus" inHierarchical="false"/>
+    timeout: 30
+  register: _huu_poll
+  failed_when: false
+  changed_when: false
+  vars:
+    _st: "{{ (_huu_poll | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
+  until: >-
+    (_st | length > 0)
+    and ((_st | cimc_huu_fingerprint) != huu_pre_fingerprint)
+    and ((_st.overallStatus | default('')) is search(huu_failure_regex)
+         or (_st.overallStatus | default('')) is search(huu_success_regex))
+  retries: "{{ ((huu_max_wait_minutes | int) * 60 / (huu_poll_interval | int)) | int }}"
+  delay: "{{ huu_poll_interval }}"
+
+- name: HUU | Capture final status
+  ansible.builtin.set_fact:
+    huu_final: "{{ (_huu_poll | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
+
+- name: HUU | Read per-component results
+  community.general.imc_rest:
+    content: <configResolveClass classId="huuUpdateComponentStatus" inHierarchical="false"/>
+  register: _huu_comp
+  failed_when: false
+  changed_when: false
+  until: _huu_comp | cimc_objects('huuUpdateComponentStatus') | length > 0
+  retries: 10
+  delay: "{{ cimc_verify_poll_interval }}"
+
+- name: HUU | Component report
+  ansible.builtin.debug:
+    msg: >-
+      {{ _huu_comp | cimc_objects('huuUpdateComponentStatus')
+         | default(['component status not available'], true) }}
+
+- name: HUU | Must have finished within huu_max_wait_minutes
+  ansible.builtin.assert:
+    that:
+      - huu_final | length > 0
+      - (huu_final | cimc_huu_fingerprint) != huu_pre_fingerprint
+    fail_msg: >-
+      No terminal HUU status after {{ huu_max_wait_minutes }} minutes
+      (last seen: {{ huu_final.overallStatus | default('nothing - CIMC API unreachable?') }}).
+    quiet: true
+
+- name: HUU | Must have succeeded
+  ansible.builtin.assert:
+    that:
+      - huu_final.overallStatus is not search(huu_failure_regex)
+      - huu_final.overallStatus is search(huu_success_regex)
+    fail_msg: "HUU finished with: {{ huu_final.overallStatus }}"
+    quiet: true

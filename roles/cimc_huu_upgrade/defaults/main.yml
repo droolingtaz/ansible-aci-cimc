@@ -1,0 +1,84 @@
+---
+# =============================================================================
+# CIMC connection
+# =============================================================================
+cimc_host: "{{ ansible_host | default(inventory_hostname) }}"
+cimc_username: admin
+cimc_password: ""                 # vault this. Avoid " & < > in it: imc_rest
+                                  # does not XML-escape the login password.
+cimc_protocol: https
+cimc_validate_certs: false
+cimc_api_timeout: 60              # seconds per imc_rest call
+
+# =============================================================================
+# Target firmware
+# =============================================================================
+# CIMC version the HUU ISO installs, as CIMC reports it, e.g. "4.2(3e)".
+# Pick it from the APIC release notes / "Recommended CIMC" table for your
+# APIC release and APIC hardware generation (M3/L3, M4/L4 ...).
+cimc_target_version: ""
+
+# Optional guard: only run against these computeRackUnit models (substring
+# match, case-insensitive), e.g. ["APIC-SERVER-M3", "UCSC-C220-M5"].
+cimc_allowed_models: []
+
+# Re-run HUU even if the CIMC is already at cimc_target_version.
+cimc_force_upgrade: false
+
+# Run preflight + cluster checks only, change nothing.
+# (imc_rest IGNORES --check mode, so the role refuses to run under --check.)
+cimc_huu_dry_run: false
+
+# Fail preflight if the CIMC has active critical faults.
+cimc_fail_on_critical_faults: true
+
+# =============================================================================
+# HUU ISO location (as seen from the CIMC management interface)
+# =============================================================================
+huu_share_type: www               # www (http/https) | nfs | cifs
+huu_share_ip: ""
+huu_share_path: ""                # e.g. /isos/ucs-c220m5-huu-4.2.3e.iso
+huu_share_username: ""
+huu_share_password: ""
+huu_update_component: all
+huu_stop_on_error: "yes"
+huu_verify_update: "yes"
+huu_timeout_minutes: 120          # HUU's own timeout attribute (30-240)
+
+# overallStatus wording varies a little between CIMC releases. Failure is
+# evaluated first, so "Incomplete" / "Completed with errors" count as failures.
+huu_failure_regex: '(?i)fail|error|abort|time ?out|timed out|incomplete|not completed|cancel'
+huu_success_regex: '(?i)complete|success'
+
+# =============================================================================
+# Timing
+# =============================================================================
+cimc_shutdown_timeout: 900        # seconds to wait for graceful ACPI shutdown
+cimc_allow_hard_power_off: false  # if the APIC won't shut down gracefully
+huu_poll_interval: 60             # seconds between status polls
+huu_max_wait_minutes: 180         # total wall clock for the HUU run
+cimc_api_recover_minutes: 20      # wait for CIMC API after HUU finishes
+cimc_power_on_timeout: 600        # seconds
+cimc_power_poll_interval: 15      # seconds
+cimc_verify_poll_interval: 30     # seconds
+
+# =============================================================================
+# APIC cluster safety gates
+# =============================================================================
+apic_cluster_check: true
+aci_username: admin
+aci_password: ""
+aci_port: 443
+aci_use_ssl: true
+aci_validate_certs: false
+
+# OOB/inband mgmt IPs of ALL active APICs in the cluster (group var).
+aci_apic_mgmt_ips: []
+# Mgmt IP of the APIC whose CIMC this host entry represents (host var).
+# It is excluded from health queries while it's being upgraded.
+apic_mgmt_ip: ""
+# Expected number of active cluster members.
+aci_cluster_size: "{{ aci_apic_mgmt_ips | length }}"
+
+apic_rejoin_timeout_minutes: 45
+apic_rejoin_poll_interval: 30

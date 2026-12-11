@@ -1,0 +1,63 @@
+---
+# HUU success is not trusted on its own: the running CIMC version must
+# match the target before we move on.
+
+- name: Verify | Wait for CIMC to report the target version
+  community.general.imc_rest:
+    content: <configResolveClass classId="firmwareRunning" inHierarchical="false"/>
+    timeout: 30
+  register: _fw_post
+  failed_when: false
+  changed_when: false
+  vars:
+    _cimc: >-
+      {{ (_fw_post | cimc_objects('firmwareRunning')
+          | selectattr('dn', 'search', 'mgmt/fw-system$') | first) | default({}) }}
+  until: (_cimc.version | default('') | cimc_norm_version) == (cimc_target_version | cimc_norm_version)
+  retries: "{{ ((cimc_api_recover_minutes | int) * 60 / (cimc_verify_poll_interval | int)) | int }}"
+  delay: "{{ cimc_verify_poll_interval }}"
+
+- name: Verify | Record post-upgrade versions
+  vars:
+    _fwlist: "{{ _fw_post | cimc_objects('firmwareRunning') }}"
+  ansible.builtin.set_fact:
+    cimc_post_version: >-
+      {{ ((_fwlist | selectattr('dn', 'search', 'mgmt/fw-system$') | first) | default({})).version | default('unknown') }}
+    cimc_post_bios: >-
+      {{ ((_fwlist | selectattr('dn', 'search', 'bios/fw-boot-loader$') | first) | default({})).version | default('unknown') }}
+
+- name: Verify | CIMC must be at target version
+  ansible.builtin.assert:
+    that: (cimc_post_version | cimc_norm_version) == (cimc_target_version | cimc_norm_version)
+    fail_msg: >-
+      HUU reported success but CIMC runs {{ cimc_post_version }}, expected {{ cimc_target_version }}.
+    quiet: true
+
+- name: Verify | Read power state
+  community.general.imc_rest:
+    content: <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
+  register: _rack_post
+
+- name: Verify | Power host on if HUU left it off
+  community.general.imc_rest:
+    content: |
+      <configConfMo dn="sys/rack-unit-1"><inConfig>
+        <computeRackUnit dn="sys/rack-unit-1" adminPower="up"/>
+      </inConfig></configConfMo>
+  when: ((_rack_post | cimc_objects('computeRackUnit') | first) | default({})).operPower | default('') != 'on'
+
+- name: Verify | Wait for host power on
+  community.general.imc_rest:
+    content: <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
+  register: _pwr_on
+  failed_when: false
+  changed_when: false
+  until: ((_pwr_on | cimc_objects('computeRackUnit') | first) | default({})).operPower | default('') == 'on'
+  retries: "{{ ((cimc_power_on_timeout | int) / (cimc_power_poll_interval | int)) | int }}"
+  delay: "{{ cimc_power_poll_interval }}"
+
+- name: Verify | Host must be on
+  ansible.builtin.assert:
+    that: ((_pwr_on | cimc_objects('computeRackUnit') | first) | default({})).operPower | default('') == 'on'
+    fail_msg: "Host did not power on within {{ cimc_power_on_timeout }}s after HUU."
+    quiet: true
