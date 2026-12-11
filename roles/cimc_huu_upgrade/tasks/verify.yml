@@ -33,6 +33,15 @@
       HUU reported success but CIMC runs {{ cimc_post_version }}, expected {{ cimc_target_version }}.
     quiet: true
 
+- name: Verify | BIOS must be at target version (when cimc_target_bios_version is set)
+  ansible.builtin.assert:
+    that: (cimc_post_bios | cimc_norm_version) == (cimc_target_bios_version | cimc_norm_version)
+    fail_msg: >-
+      CIMC is at {{ cimc_post_version }}, but BIOS runs {{ cimc_post_bios }},
+      expected {{ cimc_target_bios_version }}.
+    quiet: true
+  when: cimc_target_bios_version | length > 0
+
 - name: Verify | Read power state
   community.general.imc_rest:
     content: <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
