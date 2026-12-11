@@ -103,3 +103,19 @@
       - huu_final.overallStatus is search(huu_success_regex)
     fail_msg: "HUU finished with: {{ huu_final.overallStatus }}"
     quiet: true
+
+# The overall status can read "Completed" even when one component failed
+# with stopOnError off, so each component is checked too.
+- name: HUU | No component may report a failure
+  vars:
+    _failed_components: >-
+      {{ _huu_comp | cimc_objects('huuUpdateComponentStatus')
+         | selectattr('updateStatus', 'defined')
+         | selectattr('updateStatus', 'search', huu_failure_regex) | list }}
+  ansible.builtin.assert:
+    that: _failed_components | length == 0
+    fail_msg: >-
+      HUU reported success overall, but these components failed:
+      {{ _failed_components | map(attribute='component', default='?') | zip(_failed_components
+         | map(attribute='updateStatus')) | map('join', ': ') | list }}
+    quiet: true
