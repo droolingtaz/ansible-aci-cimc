@@ -19,6 +19,11 @@
     content: <configResolveClass classId="huuFirmwareUpdateStatus" inHierarchical="false"/>
   register: _huu_pre
 
+- name: Preflight | Read vMedia mappings
+  community.general.imc_rest:
+    content: <configResolveClass classId="commVMediaMap" inHierarchical="false"/>
+  register: _vmedia
+
 - name: Preflight | Build facts
   vars:
     _ru: "{{ (_rack | cimc_objects('computeRackUnit') | first) | default({}) }}"
@@ -41,6 +46,9 @@
         {{ _faults | cimc_objects('faultInst') | selectattr('severity', 'equalto', 'major')
            | map(attribute='descr') | list }}
       huu_status: "{{ _huu.overallStatus | default('') }}"
+      vmedia_mappings: >-
+        {{ _vmedia | cimc_objects('commVMediaMap')
+           | map(attribute='volumeName', default='?') | list }}
     huu_pre_fingerprint: "{{ _huu | cimc_huu_fingerprint }}"
 
 - name: Preflight | Decide whether an upgrade is needed
@@ -57,6 +65,7 @@
       - "Upgrade needed: {{ cimc_needs_upgrade }}{{ ' (forced)' if cimc_force_upgrade | bool else '' }}"
       - "Last HUU status: {{ cimc_pre.huu_status or 'none' }}"
       - "Critical faults: {{ cimc_pre.critical_faults | length }}  Major faults: {{ cimc_pre.major_faults | length }}"
+      - "vMedia mappings: {{ cimc_pre.vmedia_mappings or 'none' }}"
 
 - name: Preflight | Firmware version must be readable
   ansible.builtin.assert:
@@ -76,6 +85,15 @@
   ansible.builtin.assert:
     that: not cimc_fail_on_critical_faults | bool or cimc_pre.critical_faults | length == 0
     fail_msg: "Critical CIMC faults present: {{ cimc_pre.critical_faults }}"
+    quiet: true
+
+- name: Preflight | No vMedia mappings
+  ansible.builtin.assert:
+    that: not cimc_fail_on_vmedia_mappings | bool or cimc_pre.vmedia_mappings | length == 0
+    fail_msg: >-
+      CIMC {{ cimc_host }} has vMedia mappings {{ cimc_pre.vmedia_mappings }}. HUU mounts
+      its ISO through vMedia, so remove them first (Compute > Remote Management >
+      Virtual Media), or set cimc_fail_on_vmedia_mappings=false.
     quiet: true
 
 - name: Preflight | No HUU run already in progress
