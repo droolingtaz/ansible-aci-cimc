@@ -8,6 +8,15 @@
 #  2. Wait for a terminal state.
 # Both cope with the CIMC API disappearing while the CIMC reflashes and
 # reboots (failed_when: false; a failed poll yields no status objects).
+#
+# The waits stop at a real deadline, not just after retries x delay: while
+# the CIMC is down, each poll can spend its whole timeout (plus a logout
+# attempt) before the delay even starts.
+
+- name: HUU | Set deadlines
+  ansible.builtin.set_fact:
+    _huu_start_deadline: "{{ now().timestamp() + (huu_start_timeout_minutes | int) * 60 }}"
+    _huu_deadline: "{{ now().timestamp() + (huu_max_wait_minutes | int) * 60 }}"
 
 - name: HUU | Wait for the new run to show up
   community.general.imc_rest:
@@ -20,11 +29,12 @@
     _st: "{{ (_huu_start | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
     _os: "{{ _st.overallStatus | default('') }}"
   until: >-
-    (_st | length > 0)
-    and (((_st | cimc_huu_fingerprint) != huu_pre_fingerprint)
-         or not (_os is search(huu_idle_regex)
-                 or _os is search(huu_failure_regex)
-                 or _os is search(huu_success_regex)))
+    ((_st | length > 0)
+     and (((_st | cimc_huu_fingerprint) != huu_pre_fingerprint)
+          or not (_os is search(huu_idle_regex)
+                  or _os is search(huu_failure_regex)
+                  or _os is search(huu_success_regex))))
+    or now().timestamp() > (_huu_start_deadline | float)
   retries: "{{ ((huu_start_timeout_minutes | int) * 60 / (huu_poll_interval | int)) | int }}"
   delay: "{{ huu_poll_interval }}"
 
@@ -55,13 +65,12 @@
   vars:
     _st: "{{ (_huu_poll | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
   until: >-
-    (_st | length > 0)
-    and ((_st.overallStatus | default('')) is search(huu_failure_regex)
-         or (_st.overallStatus | default('')) is search(huu_success_regex))
-  # Whatever phase 1 used comes off the huu_max_wait_minutes budget.
-  retries: >-
-    {{ [((huu_max_wait_minutes | int) * 60 / (huu_poll_interval | int)) | int
-        - (_huu_start.attempts | default(1) | int), 1] | max }}
+    ((_st | length > 0)
+     and ((_st.overallStatus | default('')) is search(huu_failure_regex)
+          or (_st.overallStatus | default('')) is search(huu_success_regex)))
+    or now().timestamp() > (_huu_deadline | float)
+  # _huu_deadline is the real limit (it also covers phase 1); this is a backstop.
+  retries: "{{ ((huu_max_wait_minutes | int) * 60 / (huu_poll_interval | int)) | int }}"
   delay: "{{ huu_poll_interval }}"
 
 - name: HUU | Capture final status
