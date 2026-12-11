@@ -4,8 +4,9 @@
 # =============================================================================
 cimc_host: "{{ ansible_host | default(inventory_hostname) }}"
 cimc_username: admin
-cimc_password: ""                 # vault this. Avoid " & < > in it: imc_rest
-                                  # does not XML-escape the login password.
+cimc_password: ""                 # vault this. Must not contain " & or <:
+                                  # imc_rest does not XML-escape the login, so
+                                  # the role refuses such passwords up front.
 cimc_protocol: https
 cimc_validate_certs: false
 cimc_api_timeout: 60              # seconds per imc_rest call
@@ -29,6 +30,10 @@ cimc_allowed_models: []
 
 # Re-run HUU even if the CIMC is already at cimc_target_version.
 cimc_force_upgrade: false
+
+# Allow going to an OLDER CIMC version than the one running. Off by default,
+# so a stale or mistyped cimc_target_version can't downgrade the cluster.
+cimc_allow_downgrade: false
 
 # Run preflight + cluster checks only, change nothing.
 # (imc_rest IGNORES --check mode, so the role refuses to run under --check.)
@@ -84,6 +89,8 @@ aci_password: ""
 aci_port: 443
 aci_use_ssl: true
 aci_validate_certs: false
+aci_api_timeout: 15               # seconds per aci_rest call; every peer is
+                                  # asked on each attempt, so keep it short
 
 # OOB/inband mgmt IPs of ALL active APICs in the cluster (group var).
 aci_apic_mgmt_ips: []
