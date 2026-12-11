@@ -8,10 +8,14 @@
 #   tests/run_mock.sh BAD_PEER=1 --              a peer APIC rejecting logins is skipped
 #   tests/run_mock.sh SAME_FP=1 --               new HUU result identical to the old one
 #   tests/run_mock.sh IDLE_STATUS=NA --          CIMC that has never run HUU
+#   tests/run_mock.sh VMEDIA=1 --                vMedia mapping blocks preflight
+#   tests/run_mock.sh COMPONENT_FAIL=MLOM --     one component failed despite overall success
+# tests/run_all.sh runs every scenario and checks each ends the way it should.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 envs=(); while [ $# -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done; [ $# -gt 0 ] && shift
-env ${envs[@]+"${envs[@]}"} python3 "$HERE/mock.py" > /tmp/cimc_mock.out 2>&1 & MP=$!
-trap 'kill $MP 2>/dev/null' EXIT
+MOCK_OUT=$(mktemp "${TMPDIR:-/tmp}/cimc_mock.XXXXXX")
+env ${envs[@]+"${envs[@]}"} python3 "$HERE/mock.py" > "$MOCK_OUT" 2>&1 & MP=$!
+trap 'kill $MP 2>/dev/null; rm -f "$MOCK_OUT"' EXIT
 sleep 1
 cd "$HERE/.." && ansible-playbook -i tests/inv.yml upgrade_apic_cimc.yml "$@"
