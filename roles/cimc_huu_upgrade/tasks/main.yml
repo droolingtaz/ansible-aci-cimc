@@ -18,6 +18,8 @@
   ansible.builtin.assert:
     that:
       - cimc_password | length > 0
+      - cimc_username is not search('["&<]')
+      - cimc_password is not search('["&<]')
       - cimc_target_version | length > 0
       - huu_share_type in ['www', 'nfs', 'cifs']
       - huu_share_ip | length > 0
@@ -30,7 +32,8 @@
       - not apic_cluster_check or (apic_mgmt_ip in aci_apic_mgmt_ips)
       - not apic_cluster_check or (aci_apic_mgmt_ips | length >= 2)
     fail_msg: >-
-      Missing/invalid variables. Check cimc_password, cimc_target_version,
+      Missing/invalid variables. Check cimc_username and cimc_password (set, and
+      free of " & and <, which imc_rest would put into its login XML unescaped), cimc_target_version,
       huu_share_*, huu_timeout_minutes (30-240, <= huu_max_wait_minutes),
       huu_start_timeout_minutes (< huu_max_wait_minutes) and,
       when apic_cluster_check is on, aci_password / aci_apic_mgmt_ips /
@@ -53,6 +56,7 @@
       port: "{{ aci_port }}"
       use_ssl: "{{ aci_use_ssl }}"
       validate_certs: "{{ aci_validate_certs }}"
+      timeout: "{{ aci_api_timeout }}"
       method: get
   vars:
     # reject keeps inventory order (difference() does not), so peers are tried predictably.
@@ -89,6 +93,10 @@
       ansible.builtin.include_tasks: apic_cluster_wait.yml
       when: apic_cluster_check | bool
 
+    - name: Wait for APIC to boot (no cluster check, e.g. standby APIC)
+      ansible.builtin.include_tasks: apic_boot_wait.yml
+      when: not apic_cluster_check | bool
+
     - name: Summary
       ansible.builtin.debug:
         msg:
@@ -96,7 +104,10 @@
           - "CIMC {{ cimc_pre.cimc_version }} -> {{ cimc_post_version }}"
           - "BIOS {{ cimc_pre.bios_version }} -> {{ cimc_post_bios | default('n/a') }}"
           - "HUU result: {{ huu_final.overallStatus | default('n/a') }}"
-          - "APIC cluster: {{ 'fully fit' if apic_cluster_check | bool else 'check skipped' }}"
+          - >-
+            APIC: {{ 'cluster fully fit' if apic_cluster_check | bool
+                     else ('answering on ' ~ apic_mgmt_ip if apic_mgmt_ip | length > 0
+                           else 'not checked (no apic_mgmt_ip)') }}
 
   rescue:
     - name: Explain where things were left
