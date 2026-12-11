@@ -2,7 +2,7 @@
 # One rejoin attempt. Includes itself again until the cluster is fully fit or
 # the attempts run out.
 
-- name: APIC rejoin | Query peers (attempt {{ _apic_rejoin_try | int + 1 }}/{{ _apic_rejoin_max }})
+- name: APIC rejoin | Query peers, attempt {{ _apic_rejoin_try | int + 1 }}
   ansible.builtin.import_tasks: apic_cluster_query.yml
 
 - name: APIC rejoin | Record attempt
