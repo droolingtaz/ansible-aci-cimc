@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ansible-lint and collections
+        run: |
+          pip install ansible-core ansible-lint
+          ansible-galaxy collection install -r requirements.yml
+      - name: ansible-lint
+        run: ansible-lint
+
+  mock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ansible, Python deps and collections
+        run: |
+          pip install ansible-core lxml xmljson
+          ansible-galaxy collection install -r requirements.yml
+      # Linux routes all of 127.0.0.0/8 to loopback, so the mock's
+      # 127.0.0.2/.3 listeners need no setup here.
+      - name: Run every mock scenario
+        env:
+          LOG_DIR: ${{ runner.temp }}/mock-logs
+          PYTHONWARNINGS: ignore
+        run: tests/run_all.sh
+      - name: Keep logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mock-logs
+          path: ${{ runner.temp }}/mock-logs
