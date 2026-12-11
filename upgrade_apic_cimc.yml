@@ -14,5 +14,10 @@
   max_fail_percentage: 0
   any_errors_fatal: true    # a failure stops the whole rollout
   order: inventory          # list APICs in the order you want them done
+  vars:
+    # Every task runs on the control node. Use the Python that runs Ansible
+    # (where lxml/xmljson must be installed), not whatever interpreter
+    # discovery finds, e.g. when localhost has an inventory entry.
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
   roles:
     - cimc_huu_upgrade
