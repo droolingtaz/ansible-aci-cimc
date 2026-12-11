@@ -1,11 +1,51 @@
 ---
-# Polling copes with:
-#  * the CIMC API disappearing while the CIMC reflashes and reboots
-#    (failed_when: false; a failed poll yields no status objects)
-#  * a stale result from an earlier HUU run (we wait until the status object
-#    differs from the snapshot taken before the trigger)
+# Two phases:
+#  1. Confirm a NEW run has started: the status shows an in-progress state
+#     (neither idle nor terminal), or it differs from the snapshot taken before
+#     the trigger. Seeing "in progress" matters: if the status object has no
+#     field that changes between runs, a new "Completed" looks exactly like
+#     the old one and comparing snapshots alone would never notice.
+#  2. Wait for a terminal state.
+# Both cope with the CIMC API disappearing while the CIMC reflashes and
+# reboots (failed_when: false; a failed poll yields no status objects).
 
-- name: HUU | Poll status until the new run reaches a terminal state
+- name: HUU | Wait for the new run to show up
+  community.general.imc_rest:
+    content: <configResolveClass classId="huuFirmwareUpdateStatus" inHierarchical="false"/>
+    timeout: 30
+  register: _huu_start
+  failed_when: false
+  changed_when: false
+  vars:
+    _st: "{{ (_huu_start | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
+    _os: "{{ _st.overallStatus | default('') }}"
+  until: >-
+    (_st | length > 0)
+    and (((_st | cimc_huu_fingerprint) != huu_pre_fingerprint)
+         or not (_os is search(huu_idle_regex)
+                 or _os is search(huu_failure_regex)
+                 or _os is search(huu_success_regex)))
+  retries: "{{ ((huu_start_timeout_minutes | int) * 60 / (huu_poll_interval | int)) | int }}"
+  delay: "{{ huu_poll_interval }}"
+
+- name: HUU | A new run must have started
+  vars:
+    _st: "{{ (_huu_start | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
+    _os: "{{ _st.overallStatus | default('') }}"
+  ansible.builtin.assert:
+    that:
+      - _st | length > 0
+      - >-
+        ((_st | cimc_huu_fingerprint) != huu_pre_fingerprint)
+        or not (_os is search(huu_idle_regex)
+                or _os is search(huu_failure_regex)
+                or _os is search(huu_success_regex))
+    fail_msg: >-
+      HUU was triggered, but no new run showed up within {{ huu_start_timeout_minutes }} minutes
+      (status: {{ _os or 'nothing - CIMC API unreachable?' }}). Check the CIMC HUU page.
+    quiet: true
+
+- name: HUU | Poll status until the run reaches a terminal state
   community.general.imc_rest:
     content: <configResolveClass classId="huuFirmwareUpdateStatus" inHierarchical="false"/>
     timeout: 30
@@ -16,10 +56,12 @@
     _st: "{{ (_huu_poll | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
   until: >-
     (_st | length > 0)
-    and ((_st | cimc_huu_fingerprint) != huu_pre_fingerprint)
     and ((_st.overallStatus | default('')) is search(huu_failure_regex)
          or (_st.overallStatus | default('')) is search(huu_success_regex))
-  retries: "{{ ((huu_max_wait_minutes | int) * 60 / (huu_poll_interval | int)) | int }}"
+  # Whatever phase 1 used comes off the huu_max_wait_minutes budget.
+  retries: >-
+    {{ [((huu_max_wait_minutes | int) * 60 / (huu_poll_interval | int)) | int
+        - (_huu_start.attempts | default(1) | int), 1] | max }}
   delay: "{{ huu_poll_interval }}"
 
 - name: HUU | Capture final status
@@ -46,7 +88,9 @@
   ansible.builtin.assert:
     that:
       - huu_final | length > 0
-      - (huu_final | cimc_huu_fingerprint) != huu_pre_fingerprint
+      - >-
+        (huu_final.overallStatus | default('')) is search(huu_failure_regex)
+        or (huu_final.overallStatus | default('')) is search(huu_success_regex)
     fail_msg: >-
       No terminal HUU status after {{ huu_max_wait_minutes }} minutes
       (last seen: {{ huu_final.overallStatus | default('nothing - CIMC API unreachable?') }}).

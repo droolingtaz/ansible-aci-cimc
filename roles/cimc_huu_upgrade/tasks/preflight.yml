@@ -81,10 +81,11 @@
 - name: Preflight | No HUU run already in progress
   ansible.builtin.assert:
     that: >-
-      cimc_pre.huu_status == '' or
+      cimc_pre.huu_status is search(huu_idle_regex) or
       cimc_pre.huu_status is search(huu_success_regex) or
       cimc_pre.huu_status is search(huu_failure_regex)
     fail_msg: >-
       HUU on {{ cimc_host }} reports '{{ cimc_pre.huu_status }}', which looks like
-      a run in progress. Check the CIMC before continuing.
+      a run in progress. Check the CIMC before continuing. If this is just how
+      your CIMC words "idle", add it to huu_idle_regex.
     quiet: true

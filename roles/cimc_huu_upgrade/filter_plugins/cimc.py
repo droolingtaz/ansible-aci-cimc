@@ -96,6 +96,33 @@ def apic_cluster_summary(aci_result, expected_size, healthy_state="fully-fit"):
     }
 
 
+def apic_cluster_from_results(results, expected_size, healthy_state="fully-fit"):
+    """Pick the first peer answer in a looped aci_rest result list that actually
+    contains infraWiNode objects, and summarise it.
+
+    With ``failed_when: false`` every item reports ``failed: false``, and an
+    APIC that rejects the login still returns an ``imdata`` list (holding the
+    error), so neither key tells a real answer apart.  Peers that gave no
+    cluster data are skipped; every one of them is listed in ``errors``.
+    """
+    chosen, errors = None, []
+    for res in results or []:
+        res = res or {}
+        summary = apic_cluster_summary(res, expected_size, healthy_state)
+        if summary["entries"] > 0:
+            if chosen is None:
+                chosen = summary
+                chosen["source"] = res.get("item", "?")
+            continue
+        reason = res.get("msg") or res.get("error") or "no infraWiNode data"
+        errors.append("%s: %s" % (res.get("item", "?"), str(reason)[:200]))
+    if chosen is None:
+        chosen = apic_cluster_summary({}, expected_size, healthy_state)
+        chosen["source"] = "none"
+    chosen["errors"] = errors
+    return chosen
+
+
 class FilterModule(object):
     def filters(self):
         return {
@@ -104,4 +131,5 @@ class FilterModule(object):
             "cimc_huu_fingerprint": cimc_huu_fingerprint,
             "cimc_xml_escape": cimc_xml_escape,
             "apic_cluster_summary": apic_cluster_summary,
+            "apic_cluster_from_results": apic_cluster_from_results,
         }

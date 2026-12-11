@@ -49,6 +49,9 @@ huu_timeout_minutes: 120          # HUU's own timeout attribute (30-240)
 # evaluated first, so "Incomplete" / "Completed with errors" count as failures.
 huu_failure_regex: '(?i)fail|error|abort|time ?out|timed out|incomplete|not completed|cancel'
 huu_success_regex: '(?i)complete|success'
+# Status a CIMC shows when no HUU run is in progress and none has finished,
+# e.g. on a box where HUU has never run. Check yours in visore.html.
+huu_idle_regex: '(?i)^\s*(n/?a|none|not[ -]?started|idle|-)?\s*$'
 
 # =============================================================================
 # Timing
@@ -57,6 +60,7 @@ cimc_shutdown_timeout: 900        # seconds to wait for graceful ACPI shutdown
 cimc_allow_hard_power_off: false  # if the APIC won't shut down gracefully
 huu_poll_interval: 60             # seconds between status polls
 huu_max_wait_minutes: 180         # total wall clock for the HUU run
+huu_start_timeout_minutes: 15     # how long to wait for the new run to show up
 cimc_api_recover_minutes: 20      # wait for CIMC API after HUU finishes
 cimc_power_on_timeout: 600        # seconds
 cimc_power_poll_interval: 15      # seconds

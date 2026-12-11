@@ -8,13 +8,13 @@ This role upgrades the firmware on Cisco APIC servers (UCS C-series underneath) 
 |---|---|---|
 | Validate | Variables are checked. `--check` is refused because `imc_rest` ignores check mode | Anything is missing |
 | Preflight | Reads model, serial, power state, running CIMC/BIOS versions, faults and the last HUU status | Model isn't allowed, there are critical faults, or HUU looks like it's already running |
-| Cluster gate | Queries `infraWiNode` from a **peer** APIC. Every APIC's view of every member must be `fully-fit`, and the member count must equal `aci_cluster_size` | Cluster is degraded |
+| Cluster gate | Queries `infraWiNode` from every **peer** APIC, in inventory order, and uses the first real answer. A peer that is down or rejects the login is skipped and listed in the report. Every APIC's view of every member must be `fully-fit`, and the member count must equal `aci_cluster_size` | Cluster is degraded, or no peer answers |
 | Skip | Exits with no changes if already at target or if `cimc_huu_dry_run=true` | — |
 | Power off | CIMC `soft-shut-down` (APIC handles ACPI cleanly). Hard off only if you opt in | Host doesn't power off |
 | Trigger | `configConfMo` on `sys/huu/firmwareUpdater` (runs `no_log` because it carries the share password) | CIMC rejects the request |
-| Monitor | Polls `huuFirmwareUpdateStatus`. Tolerates the CIMC API going away while the CIMC reflashes, and ignores a stale result from an earlier run (it waits until the status object changes) | Failure status, or no result within `huu_max_wait_minutes` |
+| Monitor | Polls `huuFirmwareUpdateStatus` in two phases. First it confirms a new run has started: the status shows an in-progress state, or differs from the one saved before the trigger. Then it waits for a final status. Tolerates the CIMC API going away while the CIMC reflashes, and never mistakes the result of an earlier run for the new one, even when the two look identical | No new run within `huu_start_timeout_minutes`, failure status, or no result within `huu_max_wait_minutes` |
 | Verify | The running CIMC version must equal the target (HUU's word alone isn't trusted). Powers the host on if it's off | Version mismatch |
-| Rejoin | Waits until the cluster is `fully-fit` again before the next APIC starts | Cluster doesn't recover within `apic_rejoin_timeout_minutes` |
+| Rejoin | Waits until the cluster is `fully-fit` again before the next APIC starts. Each attempt asks every peer, so one unreachable peer can't stall it | Cluster doesn't recover within `apic_rejoin_timeout_minutes` |
 
 Any failure stops the whole play (`any_errors_fatal`), so the next APIC is never touched. After a failure the role does **not** power the host back on, because HUU may still be flashing components. The rescue message tells you where things were left.
 
@@ -49,17 +49,18 @@ See `roles/cimc_huu_upgrade/defaults/main.yml` for the full list.
 | `huu_share_type/ip/path/username/password` | — | `path` is the full path including the ISO file name |
 | `huu_timeout_minutes` | 120 | HUU's own timeout (30–240) |
 | `huu_max_wait_minutes` | 180 | Ansible-side wall clock. Must be ≥ HUU timeout |
+| `huu_start_timeout_minutes` | 15 | How long to wait for the new HUU run to show up after the trigger. Must be < `huu_max_wait_minutes` |
 | `cimc_allow_hard_power_off` | false | Hard power-off if graceful shutdown times out |
 | `cimc_force_upgrade` | false | Re-run HUU even if already at the target version |
 | `aci_apic_mgmt_ips` | — | All active APIC mgmt IPs |
 | `apic_mgmt_ip` | — | Host var: this APIC's mgmt IP (excluded from health queries) |
-| `huu_success_regex` / `huu_failure_regex` | see defaults | Tune these if your CIMC release words `overallStatus` differently |
+| `huu_success_regex` / `huu_failure_regex` / `huu_idle_regex` | see defaults | Tune these if your CIMC release words `overallStatus` differently. The idle pattern covers a CIMC where HUU has never run (empty, `NA`, `None` …) |
 
 ## Before the first production run
 
 The role was exercised against a mock CIMC XML API and APIC REST API, not real hardware. Validate these points on one APIC, a lab box or the standby APIC first:
 
-- **HUU status wording.** On your CIMC release, check that `huuFirmwareUpdateStatus.overallStatus` strings match `huu_success_regex` and `huu_failure_regex`. To see them, run one HUU and watch `https://<cimc>/visore.html`.
+- **HUU status wording.** On your CIMC release, check that `huuFirmwareUpdateStatus.overallStatus` strings match `huu_success_regex` and `huu_failure_regex`, and that a CIMC which has never run HUU matches `huu_idle_regex`. Otherwise preflight reports a run in progress. To see the strings, run one HUU and watch `https://<cimc>/visore.html`.
 - **XML attribute names.** The `huuFirmwareUpdater` attribute names (`mapType`, `timeOut`, `updateComponent`, …) should match the XML API guide for your CIMC version.
 - **M4/L4 (C225 M6) APICs.** On these, confirm that HUU can be driven over the XML API. Otherwise switch the trigger to Redfish `UpdateService.SimpleUpdate`.
 - **vMedia mappings.** Remove any existing CIMC vMedia mappings first. HUU mounts the ISO through vMedia and can collide with them.
@@ -73,4 +74,4 @@ The role was exercised against a mock CIMC XML API and APIC REST API, not real h
 
 ## Testing without hardware
 
-`tests/` contains a mock of three CIMCs and three APICs that share simulated state: power, HUU progress, a CIMC API outage partway through, and cluster health. To exercise the role end to end in about a minute, run `tests/run_mock.sh --`. The scenarios are listed in the script's header. It binds to 127.0.0.1–127.0.0.3, which works out of the box on Linux. On macOS, add the aliases first: `sudo ifconfig lo0 alias 127.0.0.2` and `127.0.0.3`.
+`tests/` contains a mock of three CIMCs and three APICs that share simulated state: power, HUU progress, a CIMC API outage partway through, and cluster health. To exercise the role end to end in about a minute, run `tests/run_mock.sh --`. Other scenarios cover an HUU failure, a host that won't shut down, a degraded cluster, a peer APIC that rejects logins, an old HUU result identical to the new one, and a CIMC that has never run HUU. They're listed in the script's header. It binds to 127.0.0.1–127.0.0.3, which works out of the box on Linux. On macOS, add the aliases first: `sudo ifconfig lo0 alias 127.0.0.2` and `127.0.0.3`.

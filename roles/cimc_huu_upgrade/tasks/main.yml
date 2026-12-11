@@ -24,12 +24,15 @@
       - huu_share_path | length > 0
       - huu_timeout_minutes | int >= 30 and huu_timeout_minutes | int <= 240
       - (huu_max_wait_minutes | int) >= (huu_timeout_minutes | int)
+      - (huu_start_timeout_minutes | int) > 0
+      - (huu_start_timeout_minutes | int) < (huu_max_wait_minutes | int)
       - not apic_cluster_check or (aci_password | length > 0)
       - not apic_cluster_check or (apic_mgmt_ip in aci_apic_mgmt_ips)
       - not apic_cluster_check or (aci_apic_mgmt_ips | length >= 2)
     fail_msg: >-
       Missing/invalid variables. Check cimc_password, cimc_target_version,
-      huu_share_*, huu_timeout_minutes (30-240, <= huu_max_wait_minutes) and,
+      huu_share_*, huu_timeout_minutes (30-240, <= huu_max_wait_minutes),
+      huu_start_timeout_minutes (< huu_max_wait_minutes) and,
       when apic_cluster_check is on, aci_password / aci_apic_mgmt_ips /
       apic_mgmt_ip (this APIC must be in the list, and you need >= 2 APICs).
     quiet: true
@@ -52,7 +55,8 @@
       validate_certs: "{{ aci_validate_certs }}"
       method: get
   vars:
-    apic_peer_ips: "{{ aci_apic_mgmt_ips | difference([apic_mgmt_ip]) }}"
+    # reject keeps inventory order (difference() does not), so peers are tried predictably.
+    apic_peer_ips: "{{ aci_apic_mgmt_ips | reject('equalto', apic_mgmt_ip) | list }}"
   block:
     - name: Preflight
       ansible.builtin.import_tasks: preflight.yml

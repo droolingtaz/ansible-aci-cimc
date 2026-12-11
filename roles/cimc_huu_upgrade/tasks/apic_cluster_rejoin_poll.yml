@@ -1,0 +1,24 @@
+---
+# One rejoin attempt. Includes itself again until the cluster is fully fit or
+# the attempts run out.
+
+- name: APIC rejoin | Query peers (attempt {{ _apic_rejoin_try | int + 1 }}/{{ _apic_rejoin_max }})
+  ansible.builtin.import_tasks: apic_cluster_query.yml
+
+- name: APIC rejoin | Record attempt
+  ansible.builtin.set_fact:
+    apic_cluster_post: "{{ apic_cluster_state }}"
+    _apic_rejoin_try: "{{ _apic_rejoin_try | int + 1 }}"
+
+- name: APIC rejoin | Not fit yet, wait before the next attempt
+  ansible.builtin.pause:
+    seconds: "{{ apic_rejoin_poll_interval }}"
+  when:
+    - not apic_cluster_post.ok
+    - _apic_rejoin_try | int < _apic_rejoin_max | int
+
+- name: APIC rejoin | Next attempt
+  ansible.builtin.include_tasks: apic_cluster_rejoin_poll.yml
+  when:
+    - not apic_cluster_post.ok
+    - _apic_rejoin_try | int < _apic_rejoin_max | int

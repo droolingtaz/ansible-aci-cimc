@@ -1,6 +1,9 @@
 """Mock CIMC XML API (x3) + APIC REST (x3) sharing simulated hardware state.
 CIMC i on port 18000+i, APIC i on 19000+i. Time-compressed.
-Env: HUU_RESULT=ok|fail, SHUTDOWN=ok|hang, START_VER, APIC_BOOT (s)."""
+Env: HUU_RESULT=ok|fail, SHUTDOWN=ok|hang, START_VER, APIC_BOOT (s),
+     DOWN_NODE=i, BAD_PEER=i (APIC i rejects logins),
+     SAME_FP=1 (old and new HUU results look identical),
+     IDLE_STATUS=<text> (HUU has never run: overallStatus is <text>)."""
 import json, os, socket, threading, time, xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -9,6 +12,10 @@ SHUTDOWN = os.environ.get("SHUTDOWN", "ok")
 START_VER = os.environ.get("START_VER", "4.1(2f)")
 TARGET = "4.2(3e)"
 APIC_BOOT = float(os.environ.get("APIC_BOOT", "4"))
+BAD_PEER = int(os.environ.get("BAD_PEER", "0"))
+SAME_FP = os.environ.get("SAME_FP") == "1"
+IDLE_STATUS = os.environ.get("IDLE_STATUS")
+OLD_START, OLD_END = "2024-01-01 10:00", "2024-01-01 10:40"
 LOG = []
 
 class Node:
@@ -16,8 +23,9 @@ class Node:
         s.i = i; s.power = "on"; s.booted = time.time() - 1000
         s.ver = START_VER; s.bios = "C220M5.4.1.2c"
         s.huu = None  # trigger time
-        s.huu_attrs = {"overallStatus": "Update Completed Successfully",
-                       "updateStartTime": "2024-01-01 10:00", "updateEndTime": "2024-01-01 10:40"}
+        s.huu_attrs = ({"overallStatus": IDLE_STATUS} if IDLE_STATUS is not None else
+                       {"overallStatus": "Update Completed Successfully",
+                        "updateStartTime": OLD_START, "updateEndTime": OLD_END})
         s.shutdown_at = None
     def tick(s):
         now = time.time()
@@ -33,7 +41,7 @@ class Node:
                     s.ver = TARGET; s.bios = "C220M5.4.2.3c"
                 else:
                     s.huu_attrs["overallStatus"] = "Update failed: storage controller"
-                s.huu_attrs["updateEndTime"] = "now"
+                s.huu_attrs["updateEndTime"] = OLD_END if SAME_FP else "now"
                 s.booted = now; s.power = "on"
     def cimc_down(s):
         return s.huu and 5 <= time.time() - s.huu < 9
@@ -89,7 +97,8 @@ class CIMC(BaseHTTPRequestHandler):
                 if not mo.get("remoteIp"):
                     out = '<configConfMo cookie="ck" response="yes" errorCode="ERR-xml" invocationResult="unidentified-fail" errorDescr="remoteIp missing"/>'
                     return self.send(out)
-                n.huu = time.time(); n.huu_attrs = {"overallStatus": "Update started", "updateStartTime": str(time.time()), "updateEndTime": ""}
+                n.huu = time.time(); n.huu_attrs = {"overallStatus": "Update started",
+                              "updateStartTime": OLD_START if SAME_FP else str(time.time()), "updateEndTime": ""}
             out = f'<configConfMo dn="{mo.get("dn")}" cookie="ck" response="yes"><outConfig><{mo.tag} dn="{mo.get("dn")}" status="modified"/></outConfig></configConfMo>'
         else:
             out = '<error errorCode="ERR-xml-parse-error" errorDescr="bad" response="yes"/>'
@@ -108,6 +117,9 @@ class APIC(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
         if self._down(): return
+        if self.node.i == BAD_PEER:
+            return self.reply({"totalCount": "1", "imdata": [{"error": {"attributes": {
+                "code": "401", "text": "Username or password is incorrect"}}}]}, code=401)
         self.reply({"imdata": [{"aaaLogin": {"attributes": {"token": "t"}}}]}, cookie=True)
     def do_GET(self):
         if self._down(): return
@@ -120,8 +132,8 @@ class APIC(BaseHTTPRequestHandler):
                     "dn": f"topology/pod-1/node-{v.i}/av/node-{m.i}", "id": str(m.i), "nodeName": f"apic{m.i}",
                     "health": "fully-fit" if m.apic_up() else "unavailable", "operSt": "available" if m.apic_up() else "unavailable"}}})
         self.reply({"totalCount": str(len(im)), "imdata": im})
-    def reply(self, d, cookie=False):
-        b = json.dumps(d).encode(); self.send_response(200)
+    def reply(self, d, cookie=False, code=200):
+        b = json.dumps(d).encode(); self.send_response(code)
         self.send_header("Content-Type", "application/json")
         if cookie: self.send_header("Set-Cookie", "APIC-cookie=t; path=/")
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)

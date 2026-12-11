@@ -1,0 +1,18 @@
+---
+# Ask every peer APIC (never the one being upgraded) for infraWiNode and keep
+# the first answer that really holds cluster data. A peer that is down or
+# rejects the login is skipped and reported, not taken as the answer.
+# Sets apic_cluster_state.
+
+- name: APIC query | Read infraWiNode from each peer APIC
+  cisco.aci.aci_rest:
+    host: "{{ item }}"
+    path: /api/node/class/infraWiNode.json
+  loop: "{{ apic_peer_ips }}"
+  register: _apic_q
+  failed_when: false
+  changed_when: false
+
+- name: APIC query | Summarise the first usable answer
+  ansible.builtin.set_fact:
+    apic_cluster_state: "{{ _apic_q.results | apic_cluster_from_results(aci_cluster_size) }}"

@@ -1,37 +1,27 @@
 ---
 # One-shot gate: every APIC's view of every cluster member must be fully-fit.
-# Query the peers (never the APIC we're about to take down); the first peer
-# that answers wins.
 
 - name: APIC gate | Query cluster health from peer APICs
-  cisco.aci.aci_rest:
-    host: "{{ item }}"
-    path: /api/node/class/infraWiNode.json
-  loop: "{{ apic_peer_ips }}"
-  register: _apic_q
-  failed_when: false
-  changed_when: false
+  ansible.builtin.import_tasks: apic_cluster_query.yml
 
-- name: APIC gate | Summarise
-  vars:
-    _answered: "{{ _apic_q.results | selectattr('imdata', 'defined') | list }}"
+- name: APIC gate | Record result
   ansible.builtin.set_fact:
-    apic_cluster_pre: >-
-      {{ ((_answered | first) | default({})) | apic_cluster_summary(aci_cluster_size) }}
-    apic_cluster_pre_source: "{{ ((_answered | first) | default({})).item | default('none') }}"
+    apic_cluster_pre: "{{ apic_cluster_state }}"
 
 - name: APIC gate | Report
   ansible.builtin.debug:
     msg:
-      - "Queried via {{ apic_cluster_pre_source }}"
+      - "Queried via {{ apic_cluster_pre.source }}"
       - "Members {{ apic_cluster_pre.member_ids }} (expected {{ apic_cluster_pre.expected_size }})"
       - "Not fully-fit: {{ apic_cluster_pre.unhealthy or 'none' }}"
+      - "Peers skipped: {{ apic_cluster_pre.errors or 'none' }}"
 
 - name: APIC gate | Cluster must be fully fit
   ansible.builtin.assert:
     that: apic_cluster_pre.ok
     fail_msg: >-
-      APIC cluster is not healthy (source {{ apic_cluster_pre_source }}):
+      APIC cluster is not healthy (source {{ apic_cluster_pre.source }}):
       members={{ apic_cluster_pre.member_ids }} expected={{ apic_cluster_pre.expected_size }}
-      unhealthy={{ apic_cluster_pre.unhealthy }}. Not taking another APIC down.
+      unhealthy={{ apic_cluster_pre.unhealthy }} peers_skipped={{ apic_cluster_pre.errors }}.
+      Not taking another APIC down.
     quiet: true
