@@ -1,36 +1,24 @@
 ---
-- name: Preflight | Read rack unit (model, serial, power state)
+# One login for all reads: imc_rest sends each fragment in turn over the same
+# session. Every query asks for a different class, so the merged result keeps
+# them apart and cimc_objects can pick each class out.
+- name: Preflight | Read rack unit, firmware, faults, HUU status and vMedia mappings
   community.general.imc_rest:
-    content: <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
-  register: _rack
-
-- name: Preflight | Read running firmware
-  community.general.imc_rest:
-    content: <configResolveClass classId="firmwareRunning" inHierarchical="false"/>
-  register: _fw
-
-- name: Preflight | Read active faults
-  community.general.imc_rest:
-    content: <configResolveClass classId="faultInst" inHierarchical="false"/>
-  register: _faults
-
-- name: Preflight | Read current HUU status
-  community.general.imc_rest:
-    content: <configResolveClass classId="huuFirmwareUpdateStatus" inHierarchical="false"/>
-  register: _huu_pre
-
-- name: Preflight | Read vMedia mappings
-  community.general.imc_rest:
-    content: <configResolveClass classId="commVMediaMap" inHierarchical="false"/>
-  register: _vmedia
+    content: >-
+      <configResolveClass classId="computeRackUnit" inHierarchical="false"/>
+      <configResolveClass classId="firmwareRunning" inHierarchical="false"/>
+      <configResolveClass classId="faultInst" inHierarchical="false"/>
+      <configResolveClass classId="huuFirmwareUpdateStatus" inHierarchical="false"/>
+      <configResolveClass classId="commVMediaMap" inHierarchical="false"/>
+  register: _cimc_read
 
 - name: Preflight | Build facts
   vars:
-    _ru: "{{ (_rack | cimc_objects('computeRackUnit') | first) | default({}) }}"
-    _fwlist: "{{ _fw | cimc_objects('firmwareRunning') }}"
+    _ru: "{{ (_cimc_read | cimc_objects('computeRackUnit') | first) | default({}) }}"
+    _fwlist: "{{ _cimc_read | cimc_objects('firmwareRunning') }}"
     _cimc_fw: "{{ (_fwlist | selectattr('dn', 'search', 'mgmt/fw-system$') | first) | default({}) }}"
     _bios_fw: "{{ (_fwlist | selectattr('dn', 'search', 'bios/fw-boot-loader$') | first) | default({}) }}"
-    _huu: "{{ (_huu_pre | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
+    _huu: "{{ (_cimc_read | cimc_objects('huuFirmwareUpdateStatus') | first) | default({}) }}"
   ansible.builtin.set_fact:
     cimc_pre:
       model: "{{ _ru.model | default('unknown') }}"
@@ -40,14 +28,14 @@
       cimc_version: "{{ _cimc_fw.version | default('unknown') }}"
       bios_version: "{{ _bios_fw.version | default('unknown') }}"
       critical_faults: >-
-        {{ _faults | cimc_objects('faultInst') | selectattr('severity', 'equalto', 'critical')
+        {{ _cimc_read | cimc_objects('faultInst') | selectattr('severity', 'equalto', 'critical')
            | map(attribute='descr') | list }}
       major_faults: >-
-        {{ _faults | cimc_objects('faultInst') | selectattr('severity', 'equalto', 'major')
+        {{ _cimc_read | cimc_objects('faultInst') | selectattr('severity', 'equalto', 'major')
            | map(attribute='descr') | list }}
       huu_status: "{{ _huu.overallStatus | default('') }}"
       vmedia_mappings: >-
-        {{ _vmedia | cimc_objects('commVMediaMap')
+        {{ _cimc_read | cimc_objects('commVMediaMap')
            | map(attribute='volumeName', default='?') | list }}
     huu_pre_fingerprint: "{{ _huu | cimc_huu_fingerprint }}"
 
@@ -56,13 +44,16 @@
     cimc_needs_upgrade: >-
       {{ cimc_force_upgrade | bool or
          (cimc_pre.cimc_version | cimc_norm_version) != (cimc_target_version | cimc_norm_version) }}
+    cimc_is_downgrade: "{{ (cimc_pre.cimc_version | cimc_version_cmp(cimc_target_version)) > 0 }}"
 
 - name: Preflight | Report
   ansible.builtin.debug:
     msg:
       - "Model {{ cimc_pre.model }}  SN {{ cimc_pre.serial }}  power {{ cimc_pre.oper_power }}"
       - "CIMC {{ cimc_pre.cimc_version }}  BIOS {{ cimc_pre.bios_version }}  target {{ cimc_target_version }}"
-      - "Upgrade needed: {{ cimc_needs_upgrade }}{{ ' (forced)' if cimc_force_upgrade | bool else '' }}"
+      - >-
+        Upgrade needed: {{ cimc_needs_upgrade }}{{ ' (forced)' if cimc_force_upgrade | bool else '' }}{{
+        ' - DOWNGRADE' if cimc_is_downgrade | bool else '' }}
       - "Last HUU status: {{ cimc_pre.huu_status or 'none' }}"
       - "Critical faults: {{ cimc_pre.critical_faults | length }}  Major faults: {{ cimc_pre.major_faults | length }}"
       - "vMedia mappings: {{ cimc_pre.vmedia_mappings or 'none' }}"
@@ -71,6 +62,15 @@
   ansible.builtin.assert:
     that: cimc_pre.cimc_version != 'unknown'
     fail_msg: "Could not find firmwareRunning dn=.../mgmt/fw-system on {{ cimc_host }}."
+    quiet: true
+
+- name: Preflight | No downgrade unless allowed
+  ansible.builtin.assert:
+    that: not (cimc_needs_upgrade | bool and cimc_is_downgrade | bool) or cimc_allow_downgrade | bool
+    fail_msg: >-
+      CIMC {{ cimc_host }} runs {{ cimc_pre.cimc_version }}, which is newer than
+      cimc_target_version {{ cimc_target_version }}. Check the target; if you
+      really mean to downgrade, set cimc_allow_downgrade=true.
     quiet: true
 
 - name: Preflight | Model guard
