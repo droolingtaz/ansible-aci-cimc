@@ -42,6 +42,24 @@ def cimc_norm_version(version):
     return re.sub(r"[^0-9a-z]", "", str(version).lower())
 
 
+def _version_key(version):
+    """Split a CIMC version into comparable parts: '4.2(3e)' -> 4, 2, 3, 'e'
+    and '4.3(2.240009)' -> 4, 3, 2, 240009. Numbers compare numerically and
+    sort above letters at the same position."""
+    return [
+        (1, int(tok)) if tok.isdigit() else (0, tok)
+        for tok in re.findall(r"[0-9]+|[a-z]+", str(version or "").lower())
+    ]
+
+
+def cimc_version_cmp(current, target):
+    """Compare two CIMC versions: -1 if current is older than target, 0 if
+    they are the same, 1 if current is newer (so going to target would be a
+    downgrade)."""
+    a, b = _version_key(current), _version_key(target)
+    return (a > b) - (a < b)
+
+
 def cimc_huu_fingerprint(status):
     """Stable fingerprint of a huuFirmwareUpdateStatus attribute dict with the
     volatile fields removed.  A change in fingerprint after we trigger HUU
@@ -128,6 +146,7 @@ class FilterModule(object):
         return {
             "cimc_objects": cimc_objects,
             "cimc_norm_version": cimc_norm_version,
+            "cimc_version_cmp": cimc_version_cmp,
             "cimc_huu_fingerprint": cimc_huu_fingerprint,
             "cimc_xml_escape": cimc_xml_escape,
             "apic_cluster_summary": apic_cluster_summary,
