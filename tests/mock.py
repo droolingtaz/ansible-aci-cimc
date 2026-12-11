@@ -3,7 +3,9 @@ CIMC i on port 18000+i, APIC i on 19000+i. Time-compressed.
 Env: HUU_RESULT=ok|fail, SHUTDOWN=ok|hang, START_VER, APIC_BOOT (s),
      DOWN_NODE=i, BAD_PEER=i (APIC i rejects logins),
      SAME_FP=1 (old and new HUU results look identical),
-     IDLE_STATUS=<text> (HUU has never run: overallStatus is <text>)."""
+     IDLE_STATUS=<text> (HUU has never run: overallStatus is <text>),
+     VMEDIA=1 (CIMCs have a vMedia mapping),
+     COMPONENT_FAIL=<name> (that component fails, overall status still succeeds)."""
 import json, os, socket, threading, time, xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -15,6 +17,8 @@ APIC_BOOT = float(os.environ.get("APIC_BOOT", "4"))
 BAD_PEER = int(os.environ.get("BAD_PEER", "0"))
 SAME_FP = os.environ.get("SAME_FP") == "1"
 IDLE_STATUS = os.environ.get("IDLE_STATUS")
+VMEDIA = os.environ.get("VMEDIA") == "1"
+COMPONENT_FAIL = os.environ.get("COMPONENT_FAIL", "")
 OLD_START, OLD_END = "2024-01-01 10:00", "2024-01-01 10:40"
 LOG = []
 
@@ -66,7 +70,13 @@ def objs(n, cls):
     elif cls == "huuUpdateComponentStatus":
         if n.huu:
             for c in ("CIMC", "BIOS", "MLOM"):
-                a.append(f'<huuUpdateComponentStatus dn="sys/huu/firmwareUpdater/updateStatus/{c}" component="{c}" updateStatus="{n.huu_attrs["overallStatus"]}"/>')
+                st = n.huu_attrs["overallStatus"]
+                if c == COMPONENT_FAIL and n.huu_attrs.get("updateEndTime"):
+                    st = "Update failed"
+                a.append(f'<huuUpdateComponentStatus dn="sys/huu/firmwareUpdater/updateStatus/{c}" component="{c}" updateStatus="{st}"/>')
+    elif cls == "commVMediaMap":
+        if VMEDIA:
+            a.append('<commVMediaMap dn="sys/svc-ext/vmedia-svc/vmmap-old-iso" volumeName="old-iso" map="www" remoteShare="http://10.0.30.5/isos/" remoteFile="old.iso" mappingStatus="OK"/>')
     return "".join(a)
 
 class CIMC(BaseHTTPRequestHandler):
