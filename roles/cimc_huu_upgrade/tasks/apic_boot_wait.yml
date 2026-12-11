@@ -1,0 +1,36 @@
+---
+# With apic_cluster_check off (standby APICs) there is no rejoin wait, so
+# without this the play would move to the next host as soon as this server
+# powered on, and could shut down the next APIC while this one is still
+# booting. Wait for the APIC's own web API to answer instead.
+
+- name: APIC boot | No apic_mgmt_ip, so nothing waits for the APIC to boot
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: apic_cluster_check is off and apic_mgmt_ip is not set for
+      {{ inventory_hostname }}, so the play moves on without waiting for this
+      APIC to finish booting. Set apic_mgmt_ip to make it wait.
+  when: apic_mgmt_ip | length == 0
+
+- name: APIC boot | Wait for the APIC to answer on its web API
+  ansible.builtin.uri:
+    url: "{{ 'https' if aci_use_ssl | bool else 'http' }}://{{ apic_mgmt_ip }}:{{ aci_port }}/api/aaaListDomains.json"
+    validate_certs: "{{ aci_validate_certs }}"
+    timeout: "{{ aci_api_timeout }}"
+    status_code: 200
+  register: _apic_boot
+  failed_when: false
+  changed_when: false
+  until: _apic_boot.status | default(-1) == 200
+  retries: "{{ ((apic_rejoin_timeout_minutes | int) * 60 / (apic_rejoin_poll_interval | int)) | int }}"
+  delay: "{{ apic_rejoin_poll_interval }}"
+  when: apic_mgmt_ip | length > 0
+
+- name: APIC boot | APIC must be answering
+  ansible.builtin.assert:
+    that: _apic_boot.status | default(-1) == 200
+    fail_msg: >-
+      APIC {{ apic_mgmt_ip }} did not answer within {{ apic_rejoin_timeout_minutes }} min
+      after power-on. Firmware is upgraded, but the remaining APICs will NOT be upgraded.
+    quiet: true
+  when: apic_mgmt_ip | length > 0
