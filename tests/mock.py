@@ -5,7 +5,9 @@ Env: HUU_RESULT=ok|fail, SHUTDOWN=ok|hang, START_VER, APIC_BOOT (s),
      SAME_FP=1 (old and new HUU results look identical),
      IDLE_STATUS=<text> (HUU has never run: overallStatus is <text>),
      VMEDIA=1 (CIMCs have a vMedia mapping),
-     COMPONENT_FAIL=<name> (that component fails, overall status still succeeds)."""
+     COMPONENT_FAIL=<name> (that component fails, overall status still succeeds),
+     STUCK_VERSION=1 (HUU succeeds but the CIMC version never changes, and
+                      firmware queries take 3 s each after the run)."""
 import json, os, socket, threading, time, xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -19,6 +21,7 @@ SAME_FP = os.environ.get("SAME_FP") == "1"
 IDLE_STATUS = os.environ.get("IDLE_STATUS")
 VMEDIA = os.environ.get("VMEDIA") == "1"
 COMPONENT_FAIL = os.environ.get("COMPONENT_FAIL", "")
+STUCK_VERSION = os.environ.get("STUCK_VERSION") == "1"
 OLD_START, OLD_END = "2024-01-01 10:00", "2024-01-01 10:40"
 LOG = []
 
@@ -42,7 +45,8 @@ class Node:
             elif s.huu_attrs.get("updateEndTime") == "":
                 if HUU_RESULT == "ok":
                     s.huu_attrs["overallStatus"] = "Update Completed Successfully"
-                    s.ver = TARGET; s.bios = "C220M5.4.2.3c"
+                    if not STUCK_VERSION:
+                        s.ver = TARGET; s.bios = "C220M5.4.2.3c"
                 else:
                     s.huu_attrs["overallStatus"] = "Update failed: storage controller"
                 s.huu_attrs["updateEndTime"] = OLD_END if SAME_FP else "now"
@@ -94,6 +98,8 @@ class CIMC(BaseHTTPRequestHandler):
             out = '<aaaLogout cookie="" response="yes" outStatus="success"/>'
         elif tag == "configResolveClass":
             c = x.get("classId")
+            if STUCK_VERSION and c == "firmwareRunning" and n.huu and n.huu_attrs.get("updateEndTime"):
+                time.sleep(3)
             out = f'<configResolveClass cookie="ck" response="yes" classId="{c}"><outConfigs>{objs(n, c)}</outConfigs></configResolveClass>'
         elif tag == "configConfMo":
             mo = list(x.find("inConfig"))[0]
