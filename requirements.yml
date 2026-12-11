@@ -1,7 +1,10 @@
 ---
+# Upper bounds stop a future major release from changing behaviour under the
+# role unnoticed. Tested with community.general 14.1.0 and cisco.aci 3.0.0;
+# raise a bound after running tests/run_all.sh against the new major.
 collections:
   - name: community.general   # imc_rest
-    version: ">=8.0.0"
+    version: ">=8.0.0,<15.0.0"
   - name: cisco.aci           # aci_rest
-    version: ">=2.8.0"
-# Python on the control node:  pip install lxml xmljson
+    version: ">=2.8.0,<4.0.0"
+# Python on the control node, in the Python that runs Ansible: lxml xmljson
