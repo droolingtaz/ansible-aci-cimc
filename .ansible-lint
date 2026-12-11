@@ -1,0 +1,12 @@
+---
+exclude_paths:
+  - tests/
+  - .github/
+
+skip_list:
+  # The role's public variables (cimc_*, huu_*, aci_*) are set in users'
+  # inventories; prefixing them all with cimc_huu_upgrade_ would break those.
+  - var-naming[no-role-prefix]
+  # imc_rest's hostname/username/password come from module_defaults in
+  # tasks/main.yml, which ansible-lint does not follow.
+  - args[module]
