@@ -9,6 +9,9 @@
     apic_cluster_post: {ok: false}
     _apic_rejoin_try: 0
     _apic_rejoin_max: "{{ [((apic_rejoin_timeout_minutes | int) * 60 / (apic_rejoin_poll_interval | int)) | int, 1] | max }}"
+    # The real limit; _apic_rejoin_max is a backstop. Slow or dead peers make
+    # attempts take longer than the poll interval.
+    _apic_rejoin_deadline: "{{ now().timestamp() + (apic_rejoin_timeout_minutes | int) * 60 }}"
 
 - name: APIC rejoin | Poll until fully fit
   ansible.builtin.include_tasks: apic_cluster_rejoin_poll.yml
