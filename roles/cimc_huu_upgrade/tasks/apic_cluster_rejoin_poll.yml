@@ -1,6 +1,6 @@
 ---
-# One rejoin attempt. Includes itself again until the cluster is fully fit or
-# the attempts run out.
+# One rejoin attempt. Includes itself again until the cluster is fully fit,
+# the deadline passes, or the attempts run out.
 
 - name: APIC rejoin | Query peers, attempt {{ _apic_rejoin_try | int + 1 }}
   ansible.builtin.import_tasks: apic_cluster_query.yml
@@ -16,9 +16,11 @@
   when:
     - not apic_cluster_post.ok
     - _apic_rejoin_try | int < _apic_rejoin_max | int
+    - now().timestamp() < (_apic_rejoin_deadline | float)
 
 - name: APIC rejoin | Next attempt
   ansible.builtin.include_tasks: apic_cluster_rejoin_poll.yml
   when:
     - not apic_cluster_post.ok
     - _apic_rejoin_try | int < _apic_rejoin_max | int
+    - now().timestamp() < (_apic_rejoin_deadline | float)
