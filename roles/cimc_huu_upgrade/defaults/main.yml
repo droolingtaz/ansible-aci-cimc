@@ -18,6 +18,11 @@ cimc_api_timeout: 60              # seconds per imc_rest call
 # APIC release and APIC hardware generation (M3/L3, M4/L4 ...).
 cimc_target_version: ""
 
+# Optional: BIOS version the HUU ISO installs, as CIMC reports it, e.g.
+# "C220M5.4.2.3c.0.0731221502". When set, verify fails if the BIOS doesn't
+# match. Leave empty to only report the BIOS version.
+cimc_target_bios_version: ""
+
 # Optional guard: only run against these computeRackUnit models (substring
 # match, case-insensitive), e.g. ["APIC-SERVER-M3", "UCSC-C220-M5"].
 cimc_allowed_models: []
@@ -31,6 +36,10 @@ cimc_huu_dry_run: false
 
 # Fail preflight if the CIMC has active critical faults.
 cimc_fail_on_critical_faults: true
+
+# Fail preflight if the CIMC has any vMedia mappings. HUU mounts its ISO
+# through vMedia, and existing mappings can collide with it.
+cimc_fail_on_vmedia_mappings: true
 
 # =============================================================================
 # HUU ISO location (as seen from the CIMC management interface)
