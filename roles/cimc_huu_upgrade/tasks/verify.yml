@@ -2,6 +2,10 @@
 # HUU success is not trusted on its own: the running CIMC version must
 # match the target before we move on.
 
+- name: Verify | Set deadline
+  ansible.builtin.set_fact:
+    _verify_deadline: "{{ now().timestamp() + (cimc_api_recover_minutes | int) * 60 }}"
+
 - name: Verify | Wait for CIMC to report the target version
   community.general.imc_rest:
     content: <configResolveClass classId="firmwareRunning" inHierarchical="false"/>
@@ -13,7 +17,9 @@
     _cimc: >-
       {{ (_fw_post | cimc_objects('firmwareRunning')
           | selectattr('dn', 'search', 'mgmt/fw-system$') | first) | default({}) }}
-  until: (_cimc.version | default('') | cimc_norm_version) == (cimc_target_version | cimc_norm_version)
+  until: >-
+    (_cimc.version | default('') | cimc_norm_version) == (cimc_target_version | cimc_norm_version)
+    or now().timestamp() > (_verify_deadline | float)
   retries: "{{ ((cimc_api_recover_minutes | int) * 60 / (cimc_verify_poll_interval | int)) | int }}"
   delay: "{{ cimc_verify_poll_interval }}"
 
